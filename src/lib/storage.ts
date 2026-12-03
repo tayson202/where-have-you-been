@@ -36,7 +36,7 @@ export interface InvestigationState {
   caseArchived: boolean;
 }
 
-const STORAGE_KEY = "where-have-you-been-case-404-v1";
+const ANSWERS_STORAGE_KEY = "where-have-you-been-case-404-answers-v1";
 
 function createSessionId(): string {
   const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
@@ -57,46 +57,23 @@ export const DEFAULT_INVESTIGATION_STATE: InvestigationState = {
 let cachedState: InvestigationState | null = null;
 const listeners = new Set<() => void>();
 
-function normalizeStage(stage?: ScreenStage): ScreenStage {
-  if (!stage) return "case";
-  if (stage === "loading-interrogation") return "interrogation";
-  if (stage === "loading-verdict") return "verdict";
-  return stage;
-}
-
 export function getInvestigationServerSnapshot(): InvestigationState {
   return DEFAULT_INVESTIGATION_STATE;
 }
 
+/**
+ * Always starts fresh on Screen 1 ("case") each time the link is opened,
+ * while still persisting the visitor's answers locally in localStorage.
+ */
 export function getInvestigationSnapshot(): InvestigationState {
   if (typeof window === "undefined") return DEFAULT_INVESTIGATION_STATE;
   if (cachedState) return cachedState;
 
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      cachedState = {
-        ...DEFAULT_INVESTIGATION_STATE,
-        sessionId: createSessionId(),
-      };
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(cachedState));
-      return cachedState;
-    }
-    const parsed = JSON.parse(raw) as Partial<InvestigationState>;
-    cachedState = {
-      ...DEFAULT_INVESTIGATION_STATE,
-      ...parsed,
-      sessionId: parsed.sessionId || createSessionId(),
-      stage: normalizeStage(parsed.stage),
-    };
-    return cachedState;
-  } catch {
-    cachedState = {
-      ...DEFAULT_INVESTIGATION_STATE,
-      sessionId: createSessionId(),
-    };
-    return cachedState;
-  }
+  cachedState = {
+    ...DEFAULT_INVESTIGATION_STATE,
+    sessionId: createSessionId(),
+  };
+  return cachedState;
 }
 
 export function subscribeInvestigationStore(listener: () => void): () => void {
@@ -106,36 +83,39 @@ export function subscribeInvestigationStore(listener: () => void): () => void {
   };
 }
 
+function persistAnswersLocally(state: InvestigationState): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      ANSWERS_STORAGE_KEY,
+      JSON.stringify({
+        sessionId: state.sessionId,
+        answers: state.answers,
+        verdictChoice: state.verdictChoice,
+        plannedDate: state.plannedDate,
+        caseArchived: state.caseArchived,
+        updatedAt: new Date().toISOString(),
+      })
+    );
+  } catch {
+    // Ignore storage quota or private-browsing errors
+  }
+}
+
 export function updateInvestigationState(
   updater: (prev: InvestigationState) => InvestigationState
 ): void {
   const current = getInvestigationSnapshot();
   const next = updater(current);
   cachedState = next;
-
-  if (typeof window !== "undefined") {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore storage quota or private-browsing errors
-    }
-  }
-
+  persistAnswersLocally(next);
   listeners.forEach((listener) => listener());
 }
 
 export function resetInvestigationState(): void {
-  const next: InvestigationState = {
+  cachedState = {
     ...DEFAULT_INVESTIGATION_STATE,
     sessionId: createSessionId(),
   };
-  cachedState = next;
-  if (typeof window !== "undefined") {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore errors
-    }
-  }
   listeners.forEach((listener) => listener());
 }
