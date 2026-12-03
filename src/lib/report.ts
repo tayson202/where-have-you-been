@@ -1,31 +1,27 @@
-export type ReportEventType =
-  | "opened"
-  | "entered"
-  | "answer"
-  | "verdict"
-  | "date_planned"
-  | "case_closed";
+import {
+  buildDiscordWebhookBody,
+  type CaseReportPayload,
+} from "@/lib/discordEmbed";
 
-export interface CaseReportPayload {
-  event: ReportEventType;
-  sessionId: string;
-  questionIndex?: number;
-  questionPrompt?: string;
-  choiceLabel?: string;
-  verdictChoice?: "yes" | "no";
-  answersSummary?: Array<{ question: string; answer: string }>;
-  plannedDate?: {
-    date: string;
-    time: string;
-    activity: string;
-    note?: string;
-  };
-}
+export type { CaseReportPayload, ReportEventType } from "@/lib/discordEmbed";
+
+const PUBLIC_WEBHOOK_URL = process.env.NEXT_PUBLIC_DISCORD_WEBHOOK_URL?.trim();
 
 export function sendCaseReport(payload: CaseReportPayload): void {
   if (typeof window === "undefined") return;
 
   try {
+    // On static hosts (like GitHub Pages), post directly via Discord CORS
+    if (PUBLIC_WEBHOOK_URL) {
+      void fetch(PUBLIC_WEBHOOK_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildDiscordWebhookBody(payload)),
+      }).catch(() => {});
+      return;
+    }
+
+    // On localhost / Node hosts, keep the webhook URL private on the server
     void fetch("/api/case-report", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
