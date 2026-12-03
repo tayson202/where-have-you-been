@@ -31,6 +31,13 @@ const COLORS = {
   muted: 0x55524d,
 };
 
+function getWebhookUrl(): string | undefined {
+  const raw = process.env.DISCORD_WEBHOOK_URL?.trim();
+  if (!raw) return undefined;
+  // Strip accidental surrounding quotes if pasted into hosting env UI
+  return raw.replace(/^["']|["']$/g, "").trim() || undefined;
+}
+
 function buildDiscordEmbed(payload: CaseReportPayload) {
   const sessionTag = `Session \`${payload.sessionId}\``;
   const timestamp = new Date().toISOString();
@@ -75,7 +82,10 @@ function buildDiscordEmbed(payload: CaseReportPayload) {
       const summaryLines =
         payload.answersSummary && payload.answersSummary.length > 0
           ? payload.answersSummary
-              .map((item, idx) => `**${idx + 1}.** ${item.question}\n→ *${item.answer}*`)
+              .map(
+                (item, idx) =>
+                  `**${idx + 1}.** ${item.question}\n→ *${item.answer}*`
+              )
               .join("\n\n")
           : "No recorded answers.";
 
@@ -137,23 +147,41 @@ function buildDiscordEmbed(payload: CaseReportPayload) {
   }
 }
 
+export async function GET() {
+  const webhookUrl = getWebhookUrl();
+  return NextResponse.json({
+    ok: true,
+    configured: Boolean(webhookUrl),
+  });
+}
+
 export async function POST(request: Request) {
-  const webhookUrl = process.env.DISCORD_WEBHOOK_URL;
+  const webhookUrl = getWebhookUrl();
   if (!webhookUrl) {
-    return NextResponse.json({ ok: true, skipped: "webhook_not_configured" });
+    console.warn("[case-report] DISCORD_WEBHOOK_URL is not configured.");
+    return NextResponse.json(
+      { ok: false, error: "webhook_not_configured" },
+      { status: 500 }
+    );
   }
 
   try {
     const payload = (await request.json()) as CaseReportPayload;
     if (!payload || !payload.event || !payload.sessionId) {
-      return NextResponse.json({ ok: false, error: "invalid_payload" }, { status: 400 });
+      return NextResponse.json(
+        { ok: false, error: "invalid_payload" },
+        { status: 400 }
+      );
     }
 
     const embed = buildDiscordEmbed(payload);
 
     const discordRes = await fetch(webhookUrl, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "User-Agent": "Case404-Detector/1.0",
+      },
       body: JSON.stringify({
         username: "Case #404 Detective",
         embeds: [embed],
@@ -161,15 +189,22 @@ export async function POST(request: Request) {
     });
 
     if (!discordRes.ok) {
+      const errorText = await discordRes.text().catch(() => "");
+      console.error(
+        `[case-report] Discord API rejected webhook (${discordRes.status}): ${errorText}`
+      );
       return NextResponse.json(
         { ok: false, status: discordRes.status },
-        { status: 200 }
+        { status: 502 }
       );
     }
 
     return NextResponse.json({ ok: true });
-  } catch {
-    // Never fail loudly so the interactive UX stays smooth
-    return NextResponse.json({ ok: false }, { status: 200 });
+  } catch (err) {
+    console.error("[case-report] Failed to post to Discord:", err);
+    return NextResponse.json(
+      { ok: false, error: "network_error" },
+      { status: 502 }
+    );
   }
 }

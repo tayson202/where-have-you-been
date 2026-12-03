@@ -30,7 +30,6 @@ export function sendCaseReport(payload: CaseReportPayload): void {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
-      keepalive: true,
     }).catch(() => {
       // Ignore network errors so UI transitions never stall
     });
